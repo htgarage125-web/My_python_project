@@ -5,3 +5,8 @@ __pycache__/
 workspace/
 output/
 *.blend1
+# iOS (xcodegen で生成)
+ios/**/*.xcodeproj/
+ios/**/DerivedData/
+ios/**/.build/
+xcuserdata/

@@ -57,8 +57,18 @@ def cmd_run(a) -> None:
         method=a.method, matcher=a.matcher, poisson_depth=a.depth, remove_ground=not a.keep_ground,
         crop_radius_scale=a.crop_scale, max_image_size=a.max_image_size, blur_ratio=a.blur_ratio,
     )
+    from .app_capture import expand_inputs, find_capture_json, image_inputs
+
     work = a.work or (a.output / "_work")
-    run(a.inputs, a.output, work, ropt, _process_opts(a))
+    inputs = expand_inputs(a.inputs, work)
+    capture = find_capture_json(inputs)
+    if capture:
+        log.info("iPhone アプリの撮影データ: %d 枚 (%s)", len(capture.get("shots", [])), capture.get("device", "?"))
+        size = capture.get("realSizeMillimeters")
+        if size and not a.size and not a.height:
+            a.size = f"{size}mm"
+            log.info("アプリで入力された実寸を使用: 最長辺 %s mm", size)
+    run(image_inputs(inputs), a.output, work, ropt, _process_opts(a))
 
 
 def cmd_import(a) -> None:
@@ -95,7 +105,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="cmd", required=True)
 
     r = sub.add_parser("run", help="写真/動画 → 3Dモデル → 各ソフト用ファイル (通し実行)")
-    r.add_argument("inputs", type=Path, nargs="+", help="写真フォルダ, 写真ファイル, 動画 (.mov/.mp4)")
+    r.add_argument("inputs", type=Path, nargs="+", help="写真フォルダ, 写真ファイル, 動画 (.mov/.mp4), iPhoneアプリの zip")
     _add_output_args(r)
     r.add_argument("--work", type=Path, help="中間ファイルの置き場 (既定: <output>/_work)")
     r.add_argument("--method", default="auto",

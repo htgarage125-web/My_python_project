@@ -136,3 +136,34 @@ def test_ingest_heic_rotation_and_blur(tmp_path):
     assert by_src["portrait.heic"].kept
     assert (by_src["portrait.heic"].width, by_src["portrait.heic"].height) == (300, 400)
     assert len(list((tmp_path / "out").glob("*.jpg"))) == 5
+
+
+def test_app_capture_zip(tmp_path):
+    import json
+    import zipfile
+
+    from scan3d.app_capture import expand_inputs, find_capture_json, image_inputs
+
+    z = tmp_path / "scan3d-20261202-153000.zip"
+    with zipfile.ZipFile(z, "w") as zf:
+        # NSFileCoordinator の zip はトップにフォルダ名が入る
+        zf.writestr("export-x/Images/IMG_0001.HEIC", b"x")
+        zf.writestr("export-x/Model/texture.png", b"x")
+        zf.writestr("export-x/capture.json", json.dumps({"device": "iPhone15,2", "realSizeMillimeters": 85.0, "shots": [{}]}))
+    inputs = expand_inputs([z], tmp_path / "work")
+    meta = find_capture_json(inputs)
+    assert meta["realSizeMillimeters"] == 85.0
+    imgs = image_inputs(inputs)
+    assert len(imgs) == 1 and imgs[0].name == "Images" and (imgs[0] / "IMG_0001.HEIC").exists()
+
+
+def test_app_capture_zip_slip(tmp_path):
+    import zipfile
+
+    from scan3d.app_capture import expand_inputs
+
+    z = tmp_path / "bad.zip"
+    with zipfile.ZipFile(z, "w") as zf:
+        zf.writestr("../evil.txt", b"x")
+    with pytest.raises(ValueError):
+        expand_inputs([z], tmp_path / "work")

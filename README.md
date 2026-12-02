@@ -9,6 +9,13 @@ iPhoneの写真・動画 ──► 取り込み ──► カメラ位置の推�
                      ブレ除外)                                              実寸・向き)
 ```
 
+## iPhone アプリ (撮影ガイド)
+
+`ios/Scan3DCapture/` に、撮影を手伝う iPhone アプリ (SwiftUI) があります。
+撮影範囲のリング表示・オート撮影・ブレ検出で失敗の少ない写真を撮り、zip で PC に送って
+`scan3d run <zip>` するだけで3D化できます。LiDAR 搭載機では iPhone 上で3Dモデルまで作れます。
+ビルド方法は [ios/Scan3DCapture/README.md](ios/Scan3DCapture/README.md) を参照。
+
 ## セットアップ
 
 Python 3.10 以上。
@@ -37,6 +44,7 @@ scan3d methods                     # この環境で使える復元方式を確�
 
 ```bash
 scan3d run ~/Pictures/my_object -o output --size 120mm
+scan3d run scan3d-20261202-153000.zip -o output     # iPhone アプリの zip もそのまま渡せる
 ```
 
 - `--size 120mm` … 被写体の**最長辺の実寸**。写真だけでは大きさが分からないので、定規で測って指定してください（`--height 80mm` で高さ指定も可）
