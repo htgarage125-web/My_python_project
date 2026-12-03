@@ -38,17 +38,35 @@ def expand_inputs(inputs: list[Path], work: Path) -> list[Path]:
     return out
 
 
-def find_capture_json(inputs: list[Path]) -> dict | None:
+def find_captures(inputs: list[Path]) -> list[tuple[dict, Path]]:
+    """入力中の capture.json をすべて探す。(内容, そのフォルダ) のリスト。"""
+    found = []
     for p in inputs:
         if not p.is_dir():
             continue
-        for f in [p / "capture.json", *p.glob("*/capture.json")]:
+        for f in [p / "capture.json", *sorted(p.glob("*/capture.json"))]:
             if f.is_file():
                 try:
-                    return json.loads(f.read_text(encoding="utf-8"))
+                    found.append((json.loads(f.read_text(encoding="utf-8")), f.parent))
                 except (OSError, json.JSONDecodeError) as e:
                     log.warning("capture.json を読めません: %s", e)
-    return None
+    return found
+
+
+def find_capture_json(inputs: list[Path]) -> dict | None:
+    found = find_captures(inputs)
+    return found[0][0] if found else None
+
+
+def gravity_by_source(inputs: list[Path]) -> dict[str, list[float]]:
+    """写真ファイルの絶対パス → 撮影時の重力ベクトル (端末座標, 単位 G)。"""
+    out: dict[str, list[float]] = {}
+    for meta, root in find_captures(inputs):
+        for shot in meta.get("shots", []):
+            g, f = shot.get("gravity"), shot.get("file")
+            if f and isinstance(g, list) and len(g) == 3:
+                out[str((root / f).resolve())] = [float(v) for v in g]
+    return out
 
 
 def image_inputs(inputs: list[Path]) -> list[Path]:

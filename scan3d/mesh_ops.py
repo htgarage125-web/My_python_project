@@ -137,18 +137,73 @@ def scale_to_size(
 def decimate(mesh: trimesh.Trimesh, target_faces: int) -> trimesh.Trimesh:
     if target_faces <= 0 or len(mesh.faces) <= target_faces:
         return mesh
-    import fast_simplification
-
     colors = mesh.visual.vertex_colors[:, :4].copy() if has_vertex_colors(mesh) else None
-    ratio = 1.0 - target_faces / len(mesh.faces)
-    v, f = fast_simplification.simplify(
-        mesh.vertices.astype(np.float32), mesh.faces.astype(np.int32), target_reduction=ratio
-    )
+    watertight = mesh.is_watertight
+    if watertight:
+        # 閉じたメッシュは閉じたまま削減する (fast_simplification は非多様体エッジを作ることがある)
+        import open3d as o3d
+
+        o = o3d.geometry.TriangleMesh(o3d.utility.Vector3dVector(mesh.vertices), o3d.utility.Vector3iVector(mesh.faces))
+        o = o.simplify_quadric_decimation(target_faces)
+        v, f = np.asarray(o.vertices), np.asarray(o.triangles)
+    else:
+        import fast_simplification
+
+        ratio = 1.0 - target_faces / len(mesh.faces)
+        v, f = fast_simplification.simplify(
+            mesh.vertices.astype(np.float32), mesh.faces.astype(np.int32), target_reduction=ratio
+        )
     out = trimesh.Trimesh(v, f, process=False)
+    if watertight and not out.is_watertight:
+        log.warning("ポリゴン削減で閉じた状態が崩れました (%d 面)。面数を増やすと改善することがあります", len(out.faces))
     if colors is not None:  # 頂点カラーは最寄り頂点から引き継ぐ
         from scipy.spatial import cKDTree
 
         _, nn = cKDTree(mesh.vertices).query(v)
         out.visual.vertex_colors = colors[nn]
     log.info("ポリゴン削減: %d → %d 面", len(mesh.faces), len(out.faces))
+    return out
+
+
+def make_watertight(mesh: trimesh.Trimesh, resolution: int = 256, cap_bottom: bool = True) -> trimesh.Trimesh:
+    """穴のない閉じたメッシュ (3Dプリント・Fusion 360 のソリッド化向け) を作る。
+
+    ボクセル化 → 底面を塞ぐ → 小さな穴を閉じる → 内部を埋める → 面を張り直す (marching cubes)。
+    細部は 最長辺/resolution 程度まで丸まる。頂点カラーは元のメッシュの最寄り頂点から引き継ぐ。
+    mesh は center_on_ground 済み (Z-up, 底面 Z=0) を想定。
+    """
+    from scipy import ndimage
+    from scipy.spatial import cKDTree
+    from skimage.measure import marching_cubes
+
+    pitch = float(mesh.extents.max()) / resolution
+    vox = mesh.voxelized(pitch)
+    grid = np.pad(vox.matrix.astype(bool), 2)  # 外側に余白 (閉じる処理・面張りのため)
+
+    if cap_bottom:
+        # スキャンは底が開いていることが多い → 最下層付近の輪郭を2Dで塗りつぶして蓋をする
+        z_occ = np.where(grid.any(axis=(0, 1)))[0]
+        if len(z_occ):
+            z0 = z_occ[0]
+            ring = grid[:, :, z0 : z0 + 3].any(axis=2)
+            ring = ndimage.binary_closing(ring, iterations=2)
+            grid[:, :, z0] |= ndimage.binary_fill_holes(ring)
+
+    shell = ndimage.binary_closing(grid, structure=np.ones((3, 3, 3)), iterations=1)
+    solid = ndimage.binary_fill_holes(shell)
+    fill_ratio = solid.sum() / max(shell.sum(), 1)
+    if fill_ratio < 1.5:
+        log.warning("大きな穴があるため内部を埋めきれませんでした (殻のまま閉じています)。撮影の抜けを確認してください")
+
+    verts, faces, _, _ = marching_cubes(np.pad(solid, 1).astype(np.float32), 0.5)
+    verts -= 3  # np.pad 2 + 1 ぶんの位置ずれを戻す
+    verts = trimesh.transform_points(verts, vox.transform)
+    out = trimesh.Trimesh(verts, faces[:, ::-1], process=True)  # skimage の面の向きは内向き → 反転
+    trimesh.smoothing.filter_taubin(out, iterations=10)  # 階段状のギザギザを体積を保って平滑化
+    if out.volume < 0:
+        out.invert()
+    if has_vertex_colors(mesh):
+        _, nn = cKDTree(mesh.vertices).query(out.vertices)
+        out.visual.vertex_colors = mesh.visual.vertex_colors[nn]
+    log.info("閉じたメッシュに変換: %d 面, 水密=%s, 体積 %.1f cm³", len(out.faces), out.is_watertight, out.volume / 1000)
     return out

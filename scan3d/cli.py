@@ -35,6 +35,10 @@ def _add_output_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--fusion-up", choices=["z", "y"], default="z", help="Fusion 360 の上方向設定に合わせる")
     p.add_argument("--blender-faces", type=int, default=300_000)
     p.add_argument("--zbrush-faces", type=int, default=1_000_000)
+    p.add_argument("--watertight", action="store_true",
+                   help="穴のない閉じたメッシュにする (3Dプリント・Fusion 360 でソリッド化する場合)")
+    p.add_argument("--watertight-resolution", type=int, default=256,
+                   help="閉じる処理の細かさ (最長辺の分割数。大きいほど細かく遅い)")
 
 
 def _process_opts(a):
@@ -43,6 +47,7 @@ def _process_opts(a):
     return ProcessOptions(
         size=a.size, height=a.height, max_faces=a.max_faces, targets=a.targets,
         source_unit=getattr(a, "unit", None),
+        watertight=a.watertight, watertight_resolution=a.watertight_resolution,
         export=ExportOptions(
             blender_faces=a.blender_faces, fusion_faces=a.fusion_faces,
             fusion_brep_faces=a.fusion_brep_faces, zbrush_faces=a.zbrush_faces, fusion_up=a.fusion_up,
@@ -57,7 +62,7 @@ def cmd_run(a) -> None:
         method=a.method, matcher=a.matcher, poisson_depth=a.depth, remove_ground=not a.keep_ground,
         crop_radius_scale=a.crop_scale, max_image_size=a.max_image_size, blur_ratio=a.blur_ratio,
     )
-    from .app_capture import expand_inputs, find_capture_json, image_inputs
+    from .app_capture import expand_inputs, find_capture_json, gravity_by_source, image_inputs
 
     work = a.work or (a.output / "_work")
     inputs = expand_inputs(a.inputs, work)
@@ -68,6 +73,7 @@ def cmd_run(a) -> None:
         if size and not a.size and not a.height:
             a.size = f"{size}mm"
             log.info("アプリで入力された実寸を使用: 最長辺 %s mm", size)
+        ropt.gravity_by_source = gravity_by_source(inputs)
     run(image_inputs(inputs), a.output, work, ropt, _process_opts(a))
 
 

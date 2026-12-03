@@ -167,3 +167,75 @@ def test_app_capture_zip_slip(tmp_path):
         zf.writestr("../evil.txt", b"x")
     with pytest.raises(ValueError):
         expand_inputs([z], tmp_path / "work")
+
+
+def _angle_deg(a, b):
+    return float(np.degrees(np.arccos(np.clip(np.dot(a, b) / np.linalg.norm(a) / np.linalg.norm(b), -1, 1))))
+
+
+@pytest.mark.parametrize("arc", [360.0, 120.0])
+def test_up_from_gravity_matches_truth(arc):
+    from scan3d.reconstruct.sfm import up_from_camera_axes, up_from_gravity
+    from scan3d.synthetic import camera_gravity_to_device, orbit_poses
+
+    rots = [R for R, _ in orbit_poses(12, arc)]
+    grav = [camera_gravity_to_device(R) for R in rots]
+    truth = np.array([0.0, 0.0, 1.0])
+    assert _angle_deg(up_from_gravity(rots, grav), truth) < 1e-6
+    # ワールド座標を任意に回転しても (SfM の座標系は任意) 正しく追従する
+    Q = trimesh.transformations.random_rotation_matrix(np.random.default_rng(1).random(3))[:3, :3]
+    rots_q = [R @ Q.T for R in rots]
+    assert _angle_deg(up_from_gravity(rots_q, grav), Q @ truth) < 1e-6
+    if arc < 360:  # 片側だけの撮影では、カメラの向きからの推定は傾く
+        assert _angle_deg(up_from_camera_axes(rots), truth) > 5
+
+
+def test_device_gravity_portrait_upright():
+    from scan3d.reconstruct.sfm import device_gravity_to_camera
+
+    # 縦持ちで正面を向いた iPhone: 重力は端末の -y → 画像では下 (+y)
+    assert device_gravity_to_camera([0, -1, 0]) == pytest.approx([0, 1, 0])
+    # 真下を撮る (画面が上向き): 重力は端末の -z → カメラの前方 (+z)
+    assert device_gravity_to_camera([0, 0, -1]) == pytest.approx([0, 0, 1])
+
+
+def test_gravity_by_source(tmp_path):
+    import json
+
+    from scan3d.app_capture import gravity_by_source
+
+    (tmp_path / "Images").mkdir()
+    (tmp_path / "capture.json").write_text(json.dumps({"shots": [
+        {"file": "Images/IMG_0001.HEIC", "gravity": [0, -1, 0]},
+        {"file": "Images/IMG_0002.HEIC"},
+    ]}))
+    g = gravity_by_source([tmp_path])
+    assert g == {str((tmp_path / "Images/IMG_0001.HEIC").resolve()): [0.0, -1.0, 0.0]}
+
+
+def test_make_watertight_open_bowl():
+    bowl = trimesh.creation.icosphere(subdivisions=4, radius=50)
+    bowl.update_faces(bowl.vertices[bowl.faces].mean(1)[:, 2] > 0)  # 底が開いた半球の殻
+    bowl.remove_unreferenced_vertices()
+    bowl.visual.vertex_colors = np.tile([200, 50, 50, 255], (len(bowl.vertices), 1)).astype(np.uint8)
+    bowl = mesh_ops.center_on_ground(bowl)
+    assert not bowl.is_watertight
+    w = mesh_ops.make_watertight(bowl, resolution=96)
+    assert w.is_watertight
+    assert w.volume == pytest.approx(2 / 3 * np.pi * 50**3, rel=0.1)  # 中身まで埋まった半球
+    assert w.extents == pytest.approx([100, 100, 50], abs=3)
+    assert mesh_ops.has_vertex_colors(w)
+
+
+def test_cli_import_watertight(tmp_path):
+    src = trimesh.creation.box(extents=(0.1, 0.05, 0.08))
+    src.update_faces(src.face_normals[:, 1] > -0.5)  # 底 (Y-up の -Y 面) を開ける
+    src.export(tmp_path / "scan.obj")
+    rc = main(["import", str(tmp_path / "scan.obj"), "-o", str(tmp_path / "out"),
+               "--targets", "fusion360", "--watertight", "--watertight-resolution", "96"])
+    assert rc == 0
+    stl = trimesh.load(tmp_path / "out/fusion360/model_mm.stl")
+    assert stl.is_watertight
+    import json
+
+    assert json.loads((tmp_path / "out/model_info.json").read_text())["watertight"] is True

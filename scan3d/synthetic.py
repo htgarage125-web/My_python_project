@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 from pathlib import Path
 
 import numpy as np
@@ -71,18 +72,42 @@ def render(points, colors, R, t, f, w, h, splat: int = 3) -> np.ndarray:
     return (img * 255).astype(np.uint8)
 
 
-def generate(out: Path, views: int = 36, w: int = 800, h: int = 600, seed: int = 0) -> dict:
+def camera_gravity_to_device(R: np.ndarray) -> list[float]:
+    """world->camera 回転から、iPhone (CoreMotion) が報告する端末座標の重力 (単位 G) を作る。"""
+    gx, gy, gz = R @ np.array([0.0, 0.0, -1.0])  # カメラ座標での重力
+    return [float(gx), float(-gy), float(-gz)]  # sfm.device_gravity_to_camera の逆変換
+
+
+def orbit_poses(views: int, arc_degrees: float = 360.0):
+    """被写体の周りを回るカメラ姿勢 (2つの高さを交互に)。arc_degrees < 360 で片側だけの撮影。"""
+    target = np.array([0.0, 0.0, 0.4])
+    full = arc_degrees >= 360
+    for i in range(views):
+        frac = i / views if full else i / max(views - 1, 1)
+        ang = np.radians(arc_degrees) * frac
+        r, zc = (2.6, 1.0) if i % 2 == 0 else (2.4, 1.9)
+        eye = np.array([r * np.cos(ang), r * np.sin(ang), zc])
+        yield look_at(eye, target)
+
+
+def generate(
+    out: Path, views: int = 36, w: int = 800, h: int = 600, seed: int = 0,
+    arc_degrees: float = 360.0, app_format: bool = False,
+) -> dict:
+    """合成写真を書き出す。app_format=True なら iPhone アプリと同じ構成 (Images/ + capture.json, 重力つき)。"""
     out.mkdir(parents=True, exist_ok=True)
+    img_dir = out / "Images" if app_format else out
+    img_dir.mkdir(exist_ok=True)
     pts, cols, obj = make_scene(seed=seed)
     f = 1.2 * max(w, h)  # COLMAP がEXIF無し時に仮定する焦点距離と同じ
-    target = np.array([0.0, 0.0, 0.4])
-    for i in range(views):
-        ring = i % 2
-        ang = 2 * np.pi * i / views
-        r, zc = (2.6, 1.0) if ring == 0 else (2.4, 1.9)
-        eye = np.array([r * np.cos(ang), r * np.sin(ang), zc])
-        R, t = look_at(eye, target)
-        Image.fromarray(render(pts, cols, R, t, f, w, h)).save(out / f"IMG_{i:04d}.jpg", quality=95)
+    shots = []
+    for i, (R, t) in enumerate(orbit_poses(views, arc_degrees)):
+        name = f"IMG_{i:04d}.jpg"
+        Image.fromarray(render(pts, cols, R, t, f, w, h)).save(img_dir / name, quality=95)
+        shots.append({"file": f"Images/{name}", "gravity": camera_gravity_to_device(R)})
+    if app_format:
+        meta = {"app": "Scan3D Capture", "mode": "guided", "device": "synthetic", "shots": shots}
+        (out / "capture.json").write_text(json.dumps(meta, indent=2))
     return {"object": obj, "focal": f}
 
 
@@ -90,8 +115,10 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("out", type=Path)
     ap.add_argument("--views", type=int, default=36)
+    ap.add_argument("--arc", type=float, default=360.0, help="周回する角度 (度)。180 で片側だけ")
+    ap.add_argument("--app-format", action="store_true", help="iPhone アプリと同じ構成 (重力データつき) で出力")
     a = ap.parse_args()
-    generate(a.out, a.views)
+    generate(a.out, a.views, arc_degrees=a.arc, app_format=a.app_format)
     print("generated", a.views, "images in", a.out)
 
 

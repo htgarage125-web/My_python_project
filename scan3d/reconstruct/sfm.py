@@ -85,14 +85,54 @@ def sparse_points(rec: pycolmap.Reconstruction, min_track: int = 3) -> tuple[np.
     return np.asarray(xyz, dtype=np.float64).reshape(-1, 3), np.asarray(rgb, dtype=np.uint8).reshape(-1, 3)
 
 
-def estimate_up_vector(rec: pycolmap.Reconstruction) -> np.ndarray:
-    """カメラは概ね正立して持たれる → 各カメラの「上」方向(-Y軸)の平均をワールドの上とみなす。"""
-    ups = []
+def _normalize(v: np.ndarray, fallback=(0.0, 0.0, 1.0)) -> np.ndarray:
+    n = np.linalg.norm(v)
+    return v / n if n > 1e-9 else np.asarray(fallback, dtype=np.float64)
+
+
+def device_gravity_to_camera(g_device) -> np.ndarray:
+    """iPhone の重力ベクトル (CoreMotion, 端末座標) をカメラ座標 (OpenCV: x右, y下, z前) に変換する。
+
+    端末座標: x = 画面右, y = 画面上, z = 画面から手前。背面カメラは -z を向く。
+    アプリは縦向きの写真を保存し、取り込み時に EXIF の回転を反映するので、
+    画像の x = 端末 x, 画像の下 = 端末 -y, 視線 = 端末 -z となる。
+    """
+    gx, gy, gz = (float(v) for v in g_device)
+    return np.array([gx, -gy, -gz])
+
+
+def up_from_gravity(rotations: list[np.ndarray], gravities_device: list) -> np.ndarray:
+    """各写真の (world->camera 回転, 端末座標の重力) からワールドの上方向を求める。"""
+    downs = [R.T @ _normalize(device_gravity_to_camera(g)) for R, g in zip(rotations, gravities_device)]
+    return _normalize(-np.mean(downs, axis=0))
+
+
+def up_from_camera_axes(rotations: list[np.ndarray]) -> np.ndarray:
+    """カメラは概ね正立して持たれる → 各カメラの「上」方向(-Y軸)の平均をワールドの上とみなす。
+
+    被写体の周りを1周していれば正確だが、片側だけの撮影だとカメラの俯角ぶん傾く。
+    """
+    return _normalize(np.mean([-R.T @ np.array([0.0, 1.0, 0.0]) for R in rotations], axis=0))
+
+
+def estimate_up_vector(rec: pycolmap.Reconstruction, gravity_by_name: dict[str, list] | None = None) -> np.ndarray:
+    """ワールドの上方向。iPhone アプリの重力データがあればそれを使い、無ければカメラの向きから推定する。"""
+    rotations, grav_rot, grav = [], [], []
     for img in rec.images.values():
         if not img.has_pose:
             continue
         R, _ = _pose(img)
-        ups.append(-R.T @ np.array([0.0, 1.0, 0.0]))
-    up = np.mean(ups, axis=0)
-    n = np.linalg.norm(up)
-    return up / n if n > 1e-9 else np.array([0.0, 0.0, 1.0])
+        rotations.append(R)
+        g = (gravity_by_name or {}).get(img.name)
+        if g is not None and np.linalg.norm(g) > 0.5:  # 単位 G。極端に小さい値は無効
+            grav_rot.append(R)
+            grav.append(g)
+    if len(grav) >= 3:
+        up = up_from_gravity(grav_rot, grav)
+        # 写真ごとのばらつき (SfMと重力の整合性) を確認
+        spread = [np.degrees(np.arccos(np.clip(-(R.T @ _normalize(device_gravity_to_camera(g))) @ up, -1, 1)))
+                  for R, g in zip(grav_rot, grav)]
+        log.info("上方向: iPhone の重力データから推定 (%d 枚, ばらつき中央値 %.1f°)", len(grav), float(np.median(spread)))
+        return up
+    log.info("上方向: カメラの向きから推定")
+    return up_from_camera_axes(rotations)

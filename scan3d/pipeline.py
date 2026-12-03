@@ -25,6 +25,8 @@ class ReconstructOptions:
     crop_radius_scale: float = 1.0
     max_image_size: int = 1600
     blur_ratio: float = 0.35
+    # iPhone アプリの capture.json 由来: 写真の絶対パス → 重力ベクトル (端末座標)
+    gravity_by_source: dict[str, list[float]] = field(default_factory=dict)
 
 
 @dataclass
@@ -33,6 +35,8 @@ class ProcessOptions:
     height: str | None = None  # 高さの実寸
     source_unit: str | None = None  # 元データが実寸ならその単位 ("m" 等)
     max_faces: int = 1_000_000
+    watertight: bool = False  # 穴のない閉じたメッシュにする (3Dプリント / Fusion のソリッド化向け)
+    watertight_resolution: int = 256
     targets: tuple[str, ...] = TARGETS
     export: ExportOptions = field(default_factory=ExportOptions)
 
@@ -59,9 +63,14 @@ def reconstruct(
     from .reconstruct.sfm import _pose, estimate_up_vector, run_sfm
 
     images = work / "images"
-    ingest(inputs, images, max_size=opt.max_image_size, blur_ratio=opt.blur_ratio)
+    ingested = ingest(inputs, images, max_size=opt.max_image_size, blur_ratio=opt.blur_ratio)
     rec = run_sfm(images, work / "colmap", matcher=opt.matcher)
-    up = estimate_up_vector(rec)
+    gravity_by_name = {}
+    for r in ingested:  # 取り込みで img_0000.jpg 等に改名されるので対応を取る
+        g = opt.gravity_by_source.get(str(Path(r.source).resolve())) if "#" not in r.source else None
+        if r.kept and g is not None:
+            gravity_by_name[r.name] = g
+    up = estimate_up_vector(rec, gravity_by_name)
 
     # 被写体の中心と大きさを、カメラの向きと画角から推定
     centers, dirs, half_fov = [], [], []
@@ -91,6 +100,8 @@ def reconstruct(
     pc = clean_cloud(pc, voxel)
     pc, floor_normal = crop_object(pc, focus, radius, up, remove_ground=opt.remove_ground)
     if floor_normal is not None:  # 床が見つかれば、その法線を「上」とする (カメラ姿勢から推定するより正確)
+        diff = float(np.degrees(np.arccos(np.clip(floor_normal @ up, -1, 1))))
+        log.info("床面の法線を上方向に採用 (推定との差 %.1f°)", diff)
         up = floor_normal
     pc = remove_small_clusters(pc, voxel)
     if len(pc.points) < 200:
@@ -112,6 +123,8 @@ def process_and_export(mesh: trimesh.Trimesh, up: np.ndarray, out_dir: Path, opt
         source_unit=opt.source_unit,
     )
     mesh = mesh_ops.center_on_ground(mesh)
+    if opt.watertight:
+        mesh = mesh_ops.center_on_ground(mesh_ops.make_watertight(mesh, opt.watertight_resolution))
     mesh = mesh_ops.decimate(mesh, opt.max_faces)
     out_dir.mkdir(parents=True, exist_ok=True)
     mesh.export(out_dir / "master_mm.ply")  # 編集の元になるマスター (Z-up, mm)

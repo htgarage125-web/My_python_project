@@ -18,6 +18,8 @@ iPhone で撮った写真から3Dモデルを作り、Blender / Fusion 360 / ZBr
 - メッシュの内部表現は **Z-up・単位 mm・頂点カラー**。ソフトごとの変換は `exporters.py` だけで行う
   - Blender: m 単位 (PLY は Z-up、GLB/OBJ は Y-up) / Fusion 360: mm (既定 Z-up) / ZBrush: Y-up、色は `#MRGB` ポリペイント
 - 写真だけでは実寸が分からないので `--size` (最長辺) で合わせる。Object Capture と LiDAR アプリ出力は m の実寸
+- 上方向: アプリの capture.json の重力 → 無ければカメラの向き → 床面が見つかればその法線で上書き
+- 閉じたメッシュ (`--watertight`) の削減は Open3D (fast_simplification は非多様体エッジを作るため)
 - ログ・エラーメッセージ・コメントは日本語
 
 ## コマンド
