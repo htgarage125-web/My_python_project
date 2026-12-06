@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>資格問題集 FP2級・日商簿記2級</title>
+<style>
+:root{--bg:#f5f6fa;--card:#fff;--ink:#1f2430;--sub:#6b7280;--main:#2f6fed;--ok:#1a9d57;--ng:#d6394a;--line:#e3e6ee}
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;background:var(--bg);color:var(--ink);line-height:1.6}
+main{max-width:640px;margin:0 auto;padding:16px}
+h1{font-size:18px;margin:4px 0 12px}
+.card{background:var(--card);border-radius:12px;padding:16px;margin-bottom:12px;box-shadow:0 1px 3px rgba(0,0,0,.06)}
+.tabs{display:flex;gap:8px;margin-bottom:12px}
+.tabs button{flex:1;padding:10px;border:2px solid var(--line);background:#fff;border-radius:10px;font-weight:700;font-size:15px}
+.tabs button.on{border-color:var(--main);color:var(--main);background:#eef3ff}
+button{font:inherit;cursor:pointer}
+.btn{display:block;width:100%;padding:13px;border:0;border-radius:10px;background:var(--main);color:#fff;font-weight:700;margin-top:8px;font-size:15px}
+.btn.sub{background:#fff;color:var(--main);border:2px solid var(--main)}
+.btn:disabled{opacity:.4}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.big{font-size:28px;font-weight:800}
+.sub{color:var(--sub);font-size:13px}
+.bar{height:8px;background:var(--line);border-radius:4px;overflow:hidden;margin:4px 0 10px}
+.bar i{display:block;height:100%;background:var(--main)}
+.choice{display:block;width:100%;text-align:left;padding:12px;margin-top:8px;border:2px solid var(--line);background:#fff;border-radius:10px;font-size:15px}
+.choice.ok{border-color:var(--ok);background:#e9f8ef}
+.choice.ng{border-color:var(--ng);background:#fdecee}
+.q{font-size:16px;font-weight:600;white-space:pre-wrap}
+.exp{margin-top:12px;padding:12px;background:#f1f4fb;border-radius:10px;font-size:14px}
+.tag{display:inline-block;font-size:11px;padding:2px 8px;border-radius:99px;background:#eef3ff;color:var(--main);margin-bottom:6px}
+input[type=date]{padding:8px;border:1px solid var(--line);border-radius:8px;font:inherit}
+.hidden{display:none}
+.res{text-align:center}
+.warn{font-size:12px;color:var(--sub)}
+</style>
+</head>
+<body>
+<main>
+  <h1>📘 資格問題集</h1>
+  <div class="tabs">
+    <button id="tab-fp" onclick="setExam('fp')">FP2級</button>
+    <button id="tab-bk" onclick="setExam('bk')">日商簿記2級</button>
+  </div>
+
+  <!-- ホーム -->
+  <section id="home">
+    <div class="card">
+      <div class="row">
+        <div><div class="sub">試験日まで</div><div class="big" id="days">--</div></div>
+        <div style="text-align:right"><div class="sub">今日の学習</div><div class="big"><span id="today">0</span><span class="sub"> / 20問</span></div></div>
+      </div>
+      <div class="bar"><i id="todaybar" style="width:0"></i></div>
+      <div class="row"><span class="sub">試験日</span><input type="date" id="examdate" onchange="saveDate()"></div>
+      <div class="sub" id="streak" style="margin-top:6px"></div>
+    </div>
+
+    <div class="card">
+      <b>出題モード</b>
+      <button class="btn" onclick="start('study')">おまかせ10問（未学習・苦手優先）</button>
+      <button class="btn sub" onclick="start('mock')">模擬テスト（全分野から20問・採点のみ）</button>
+      <button class="btn sub" id="btn-wrong" onclick="start('wrong')">間違えた問題だけ復習</button>
+      <div style="margin-top:12px"><span class="sub">分野を指定：</span>
+        <select id="catsel" style="padding:8px;border-radius:8px;border:1px solid var(--line);font:inherit"></select>
+        <button class="btn sub" onclick="start('cat')">この分野を10問</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <b>分野別の習得状況</b>
+      <div class="sub">正答率（直近の解答ベース）</div>
+      <div id="stats" style="margin-top:8px"></div>
+    </div>
+
+    <div class="card">
+      <b>データ</b>
+      <button class="btn sub" onclick="exportData()">進捗をバックアップ（JSON）</button>
+      <button class="btn sub" onclick="document.getElementById('imp').click()">バックアップから復元</button>
+      <input type="file" id="imp" class="hidden" accept="application/json" onchange="importData(event)">
+      <button class="btn sub" style="color:var(--ng);border-color:var(--ng)" onclick="resetAll()">進捗をリセット</button>
+      <p class="warn">※ 税制・年金額・NISAなど数値は改正されます。受験年度の最新の公式情報で必ず確認してください。問題は学習用の自作で、実際の試験問題ではありません。</p>
+    </div>
+  </section>
+
+  <!-- 出題 -->
+  <section id="quiz" class="hidden">
+    <div class="row sub"><span id="prog"></span><button onclick="quit()" style="border:0;background:none;color:var(--sub)">やめる</button></div>
+    <div class="card">
+      <span class="tag" id="qcat"></span>
+      <div class="q" id="qtext"></div>
+      <div id="choices"></div>
+      <div id="exp" class="exp hidden"></div>
+      <button class="btn hidden" id="next" onclick="next()">次へ</button>
+    </div>
+  </section>
+
+  <!-- 結果 -->
+  <section id="result" class="hidden">
+    <div class="card res">
+      <div class="sub">結果</div>
+      <div class="big" id="score"></div>
+      <div id="verdict" class="sub"></div>
+      <button class="btn" onclick="goHome()">ホームへ戻る</button>
+      <button class="btn sub" id="retry-wrong" onclick="retryWrong()">間違えた問題をもう一度</button>
+    </div>
+  </section>
+</main>
+
+<script src="questions.js"></script>
+<script>
+const KEY = "shikaku-quiz-v1";
+const DAILY_GOAL = 20;
+const EXAM_NAME = { fp: "FP2級", bk: "日商簿記2級" };
+let state = load();
+let exam = state.exam || "fp";
+let session = null;
+
+function load() {
+  try { return JSON.parse(localStorage.getItem(KEY)) || { cards: {}, days: {}, dates: {}, exam: "fp" }; }
+  catch { return { cards: {}, days: {}, dates: {}, exam: "fp" }; }
+}
+function save() { localStorage.setItem(KEY, JSON.stringify(state)); }
+const todayStr = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
+const $ = id => document.getElementById(id);
+const pool = () => QUESTIONS.filter(q => q.exam === exam);
+const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+
+function setExam(e) { exam = e; state.exam = e; save(); renderHome(); }
+function show(id) { ["home", "quiz", "result"].forEach(s => $(s).classList.toggle("hidden", s !== id)); window.scrollTo(0, 0); }
+function goHome() { show("home"); renderHome(); }
+
+function renderHome() {
+  $("tab-fp").classList.toggle("on", exam === "fp");
+  $("tab-bk").classList.toggle("on", exam === "bk");
+  // 試験日カウントダウン
+  const ds = state.dates[exam] || "";
+  $("examdate").value = ds;
+  if (ds) {
+    const diff = Math.ceil((new Date(ds + "T00:00:00") - new Date(todayStr() + "T00:00:00")) / 86400000);
+    $("days").textContent = diff >= 0 ? "あと " + diff + " 日" : "終了";
+  } else $("days").textContent = "日付を設定";
+  // 今日
+  const t = state.days[todayStr()] || 0;
+  $("today").textContent = t;
+  $("todaybar").style.width = Math.min(100, t / DAILY_GOAL * 100) + "%";
+  // 連続日数
+  let streak = 0; const d = new Date();
+  if (!(state.days[todayStr()] > 0)) d.setDate(d.getDate() - 1);
+  while (true) {
+    const k = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+    if (state.days[k] > 0) { streak++; d.setDate(d.getDate() - 1); } else break;
+  }
+  $("streak").textContent = "🔥 連続学習 " + streak + " 日";
+  // 分野
+  const cats = [...new Set(pool().map(q => q.cat))];
+  $("catsel").innerHTML = cats.map(c => `<option>${c}</option>`).join("");
+  $("stats").innerHTML = cats.map(c => {
+    const qs = pool().filter(q => q.cat === c);
+    let seen = 0, right = 0;
+    qs.forEach(q => { const k = state.cards[q.id]; if (k) { seen++; if (k.last) right++; } });
+    const pct = seen ? Math.round(right / seen * 100) : 0;
+    return `<div class="row"><span>${c}</span><span class="sub">${right}/${qs.length}問 正解中（挑戦済 ${seen}）</span></div><div class="bar"><i style="width:${right / qs.length * 100}%"></i></div>`;
+  }).join("");
+  const wrongN = pool().filter(q => state.cards[q.id] && !state.cards[q.id].last).length;
+  $("btn-wrong").textContent = "間違えた問題だけ復習（" + wrongN + "問）";
+  $("btn-wrong").disabled = wrongN === 0;
+}
+function saveDate() { state.dates[exam] = $("examdate").value; save(); renderHome(); }
+
+// 出題の優先度：未学習 > 直近不正解 > 箱(連続正解)が低い順
+function pickStudy(list, n) {
+  const score = q => { const c = state.cards[q.id]; if (!c) return 0; return (c.last ? 2 + c.box : 1) + Math.random() * 0.9; };
+  return list.slice().sort((a, b) => (score(a) + Math.random() * .5) - (score(b) + Math.random() * .5)).slice(0, n);
+}
+function start(mode) {
+  let list = pool(), n = 10, label = "";
+  if (mode === "wrong") list = list.filter(q => state.cards[q.id] && !state.cards[q.id].last);
+  if (mode === "cat") list = list.filter(q => q.cat === $("catsel").value);
+  let qs;
+  if (mode === "mock") { qs = shuffle(list).slice(0, 20); }
+  else if (mode === "wrong") { qs = shuffle(list).slice(0, 20); }
+  else qs = pickStudy(list, n);
+  if (!qs.length) return;
+  begin(qs, mode);
+}
+function begin(qs, mode) {
+  session = { qs, i: 0, right: 0, wrong: [], mode };
+  show("quiz"); render();
+}
+function render() {
+  const q = session.qs[session.i];
+  $("prog").textContent = (session.i + 1) + " / " + session.qs.length;
+  $("qcat").textContent = EXAM_NAME[q.exam] + " ・ " + q.cat;
+  $("qtext").textContent = q.q;
+  $("exp").classList.add("hidden"); $("next").classList.add("hidden");
+  session.order = shuffle(q.choices.map((c, i) => i));
+  session.answered = false;
+  $("choices").innerHTML = "";
+  session.order.forEach((orig, pos) => {
+    const b = document.createElement("button");
+    b.className = "choice"; b.textContent = "ABCD"[pos] + ".  " + q.choices[orig];
+    b.onclick = () => answer(orig, b);
+    $("choices").appendChild(b);
+  });
+}
+function answer(orig, btn) {
+  if (session.answered) return; session.answered = true;
+  const q = session.qs[session.i], ok = orig === q.ans;
+  const btns = $("choices").children;
+  session.order.forEach((o, pos) => { if (o === q.ans) btns[pos].classList.add("ok"); });
+  if (!ok) btn.classList.add("ng");
+  if (ok) session.right++; else session.wrong.push(q);
+  // 記録
+  const c = state.cards[q.id] || { box: 0, n: 0, ok: 0, last: true };
+  c.n++; if (ok) { c.ok++; c.box = Math.min(4, c.box + 1); } else c.box = 0;
+  c.last = ok; state.cards[q.id] = c;
+  const t = todayStr(); state.days[t] = (state.days[t] || 0) + 1; save();
+  $("exp").innerHTML = (ok ? "<b style='color:var(--ok)'>⭕ 正解</b><br>" : "<b style='color:var(--ng)'>❌ 不正解</b><br>") + q.exp;
+  if (session.mode === "mock") { /* 模擬は解説も見られるが採点重視 */ }
+  $("exp").classList.remove("hidden");
+  $("next").textContent = session.i + 1 < session.qs.length ? "次へ" : "結果を見る";
+  $("next").classList.remove("hidden");
+}
+function next() {
+  session.i++;
+  if (session.i < session.qs.length) render(); else finish();
+}
+function finish() {
+  const n = session.qs.length, pct = Math.round(session.right / n * 100);
+  $("score").textContent = session.right + " / " + n + "（" + pct + "%）";
+  $("verdict").textContent = session.mode === "mock" ? (pct >= 70 ? "合格ライン(70%)クリア！" : "合格ライン70%まであと少し。復習しよう") : "お疲れさま。間違えた問題は復習モードで確認できます。";
+  $("retry-wrong").classList.toggle("hidden", session.wrong.length === 0);
+  show("result");
+}
+function retryWrong() { begin(shuffle(session.wrong), "wrong"); }
+function quit() { if (confirm("途中でやめますか？（解答済みの記録は残ります）")) goHome(); }
+
+function exportData() {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(state)], { type: "application/json" }));
+  a.download = "shikaku-quiz-backup-" + todayStr() + ".json"; a.click();
+}
+function importData(e) {
+  const f = e.target.files[0]; if (!f) return;
+  const r = new FileReader();
+  r.onload = () => { try { const d = JSON.parse(r.result); if (!d.cards) throw 0; state = d; save(); exam = state.exam || "fp"; renderHome(); alert("復元しました"); } catch { alert("読み込めませんでした"); } };
+  r.readAsText(f);
+}
+function resetAll() { if (confirm("全ての進捗を削除します。よろしいですか？")) { state = { cards: {}, days: {}, dates: {}, exam }; save(); renderHome(); } }
+
+renderHome();
+</script>
+</body>
+</html>
